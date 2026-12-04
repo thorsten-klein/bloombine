@@ -60,6 +60,7 @@ const state = {
     n: 4,        // petals in the ring
     e: 1,        // extra decoy petals
     extreme: false,  // extreme mode: clues also must be placed into badges by the player
+    fixedCards: false, // create mode: cards can't be turned or exchanged
     zoom: 1,     // LAYOUT scale (auto-fit only — re-renders & re-arranges)
     userZoom: 1, // VISUAL scale (manual zoom — CSS zoom, no re-arrange)
     petals: [],  // length n+e; petals[i].id = i; petals 0..n-1 are real (slot i), n..n+e-1 decoys
@@ -96,6 +97,7 @@ function loadSettings() {
         if (Number.isInteger(s.n) && s.n >= 4 && s.n <= 12) state.n = s.n;
         if (Number.isInteger(s.e) && s.e >= 0) state.e = s.e;
         if (typeof s.lang === 'string' && LANGS[s.lang]) state.lang = s.lang;
+        if (typeof s.fixedCards === 'boolean') state.fixedCards = s.fixedCards;
         if (typeof s.uiLang === 'string'
             && window.TRANSLATIONS && window.TRANSLATIONS[s.uiLang]) {
             state.uiLang = s.uiLang;
@@ -108,6 +110,7 @@ function saveSettings() {
     try {
         localStorage.setItem(SETTINGS_KEY, JSON.stringify({
             n: state.n, e: state.e, lang: state.lang, uiLang: state.uiLang,
+            fixedCards: !!state.fixedCards,
             zoom: state.zoom, userZoom: state.userZoom,
         }));
     } catch {}
@@ -784,6 +787,25 @@ function stepper({ value, min, max, onChange }) {
 }
 
 // ----- setup screen -----
+// On/off switch with title and hint. Flips state[key].
+function toggleField(titleKey, hintKey, key) {
+    const field = el('label', { class: 'field extreme-field' });
+    const label = el('span', { class: 'extreme-label' });
+    label.appendChild(el('span', { class: 'extreme-title' }, t(titleKey)));
+    label.appendChild(el('span', { class: 'extreme-hint' }, t(hintKey)));
+    field.appendChild(label);
+    const toggle = el('span', { class: 'toggle' + (state[key] ? ' on' : '') });
+    toggle.appendChild(el('span', { class: 'toggle-knob' }));
+    field.appendChild(toggle);
+    field.addEventListener('click', (e) => {
+        e.preventDefault();
+        state[key] = !state[key];
+        toggle.classList.toggle('on', state[key]);
+        saveSettings();
+    });
+    return field;
+}
+
 function renderSetup() {
     document.body.dataset.screen = 'setup';
     setTopbarActions(makeInfoButton(infoForSetup));
@@ -847,22 +869,9 @@ function renderSetup() {
     form.appendChild(eField);
 
     // extreme mode — players must also place the clues into badges.
-    const xField = el('label', { class: 'field extreme-field' });
-    const xLabel = el('span', { class: 'extreme-label' });
-    xLabel.appendChild(el('span', { class: 'extreme-title' }, t('extreme')));
-    xLabel.appendChild(el('span', { class: 'extreme-hint' }, t('extremeHint')));
-    xField.appendChild(xLabel);
-    const xToggle = el('span', { class: 'toggle' + (state.extreme ? ' on' : '') });
-    const xKnob = el('span', { class: 'toggle-knob' });
-    xToggle.appendChild(xKnob);
-    xField.appendChild(xToggle);
-    xField.addEventListener('click', (e) => {
-        e.preventDefault();
-        state.extreme = !state.extreme;
-        xToggle.classList.toggle('on', state.extreme);
-        saveSettings();
-    });
-    form.appendChild(xField);
+    form.appendChild(toggleField('extreme', 'extremeHint', 'extreme'));
+    // fixed cards — the clue-giver can't turn or exchange cards.
+    form.appendChild(toggleField('fixedCards', 'fixedCardsHint', 'fixedCards'));
 
     // language (currently only de, but UI is in place)
     const lField = el('label', { class: 'field' }, el('span', null, t('language')));
@@ -3408,10 +3417,15 @@ function openSimpleDialog(startBoundary) {
     document.body.appendChild(overlay);
 }
 
+// Create mode with "fixed cards": no turning, no exchanging.
+function cardsFixed() {
+    return state.createMode === true && !!state.fixedCards;
+}
+
 function makePlayPetal(id) {
     const petal = state.petals[id];
     const card = window.renderPetalCard(petal, {
-        interactive: true,
+        interactive: !cardsFixed(),
         levelN: state.n,
         onRotate: (p) => {
             p.rotation = (p.rotation + 1) % 4;
@@ -3443,7 +3457,7 @@ function makePlayPetal(id) {
     let rotateAnim = false;
     card.addEventListener('click', (e) => {
         if (suppressClick) { e.stopImmediatePropagation(); suppressClick = false; return; }
-        if (rotateAnim) return;
+        if (rotateAnim || cardsFixed()) return;
         rotateAnim = true;
 
         const inSlot = card.closest('.flower-slot');
@@ -3670,6 +3684,7 @@ function makePlayPetal(id) {
                 // so the touch doesn't promote into a drag mid-pinch.
                 if (window._multiTouchActive) return;
                 if (mode !== 'pending') return;
+                if (cardsFixed()) return;
                 mode = 'dragging';
                 suppressClick = true;
                 if (navigator.vibrate) navigator.vibrate(15);
@@ -3700,6 +3715,7 @@ function makePlayPetal(id) {
             // SCROLL the play-area, not pick up a card — promote to 'panning'
             // and forward the deltas to #app-root.scroll*.
             if (e.pointerType !== 'touch' && moved >= DRAG_THRESHOLD) {
+                if (cardsFixed()) return;
                 mode = 'dragging';
                 suppressClick = true;
                 card.classList.add('picked-up');
@@ -3848,7 +3864,7 @@ function makePlayPetal(id) {
         + '<polyline points="23 4 23 10 17 10"/>'
         + '<path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>';
     rotIcon.style.transform = `translate(-50%, -50%) rotate(${(petal.rotation || 0) * 90}deg)`;
-    card.appendChild(rotIcon);
+    if (!cardsFixed()) card.appendChild(rotIcon);
 
     return card;
 }
